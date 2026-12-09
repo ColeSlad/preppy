@@ -114,6 +114,7 @@ export const api = {
 export type StreamEvent =
   | { type: "text"; text: string }
   | { type: "message_end" }
+  | { type: "discard" }
   | { type: "state"; state: SessionState }
   | { type: "done"; state: SessionState }
   | { type: "error"; message: string };

@@ -144,7 +144,9 @@ async def take_turn(sid: int, text: str | None, code: str, scratchpad: str) -> A
         {"type": "text", "text": _workspace(s, len(question["parts"]))},
         {"type": "text", "text": chat},
     ]
-    db.add_message(sid, "user", content, display=text or None)
+    # The candidate's message is saved only once the API has answered it, so a
+    # failed or declined turn leaves no stray message behind.
+    pending = content
 
     system = [{"type": "text", "text": interviewer_system(question), "cache_control": {"type": "ephemeral"}}]
 
@@ -161,7 +163,7 @@ async def take_turn(sid: int, text: str | None, code: str, scratchpad: str) -> A
                 system=system,
                 tools=TOOLS,
                 tool_choice={"type": "auto"},
-                messages=db.get_api_messages(sid),
+                messages=db.get_api_messages(sid) + ([{"role": "user", "content": pending}] if pending else []),
             ) as stream:
                 async for event in stream:
                     if event.type == "content_block_delta" and event.delta.type == "text_delta":
@@ -171,14 +173,19 @@ async def take_turn(sid: int, text: str | None, code: str, scratchpad: str) -> A
             yield _sse({"type": "error", "message": f"{type(e).__name__}: {e}"})
             return
 
+        if msg.stop_reason == "refusal":
+            yield _sse({"type": "discard"})
+            yield _sse({"type": "error", "message": "The interviewer declined to respond to that message."})
+            break
+
+        if pending:
+            db.add_message(sid, "user", pending, display=text or None)
+            pending = None
         # Store the full content (thinking blocks included) so history stays append-only.
         reply = "".join(b.text for b in msg.content if b.type == "text")
         db.add_message(sid, "assistant", [b.to_dict(mode="json") for b in msg.content], display=reply or None)
         yield _sse({"type": "message_end"})
 
-        if msg.stop_reason == "refusal":
-            yield _sse({"type": "error", "message": "The interviewer declined to respond to that message."})
-            break
         if msg.stop_reason != "tool_use":
             break
 

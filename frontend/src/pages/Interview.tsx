@@ -60,6 +60,9 @@ export default function Interview() {
             if (done) setMessages((m) => [...m, { role: "assistant", display: done }]);
             current = "";
             setStreamingText("");
+          } else if (e.type === "discard") {
+            current = "";
+            setStreamingText("");
           } else if (e.type === "state" || e.type === "done") {
             applyState(e.state);
           } else if (e.type === "error") {
