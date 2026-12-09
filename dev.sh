@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the Preppy backend (port 8765) and frontend (port 5173).
+# Start the Preppy backend (port 8765) and frontend (port 5317).
 set -euo pipefail
 cd "$(dirname "$0")"
 
