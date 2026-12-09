@@ -183,3 +183,8 @@ input:focus, textarea:focus { outline: 1px solid var(--accent); }
 .two li { margin-bottom: 6px; line-height: 1.5; }
 .transcript { max-height: 420px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 16px; }
 pre.code { background: var(--panel-2); padding: 12px; border-radius: 8px; overflow: auto; }
+
+.timer-wrap { display: flex; align-items: center; gap: 8px; }
+.pause { padding: 2px 8px; font-size: 11px; line-height: 1.4; }
+.timer.paused { color: var(--accent); animation: blink 1.2s steps(2, start) infinite; }
+@keyframes blink { to { visibility: hidden; } }

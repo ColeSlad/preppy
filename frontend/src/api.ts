@@ -61,6 +61,8 @@ export interface SessionState {
   feedback: Feedback | null;
   started_at: number;
   ended_at: number | null;
+  paused_at: number | null;
+  paused_secs: number;
   transcript: ChatMessage[];
 }
 
@@ -108,6 +110,7 @@ export const api = {
     }),
   run: (id: number, code: string, mode: "run" | "test") =>
     post(`/api/sessions/${id}/run`, { code, mode }).then(json<RunResult>),
+  pause: (id: number, paused: boolean) => post(`/api/sessions/${id}/pause`, { paused }).then(json<SessionState>),
   feedback: (id: number) => post(`/api/sessions/${id}/feedback`, {}).then(json<Feedback>),
 };
 

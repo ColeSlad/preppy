@@ -145,6 +145,12 @@ export default function Interview() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const togglePause = () => {
+    const s = stateRef.current;
+    if (!s) return;
+    api.pause(id, s.paused_at === null).then(applyState, (e) => setError(String(e)));
+  };
+
   if (!state) return <main className="loading">{error ?? "Loading…"}</main>;
   const over = state.stage === "done";
 
@@ -158,6 +164,9 @@ export default function Interview() {
         partCount={state.question.part_count}
         startedAt={state.started_at}
         endedAt={state.ended_at}
+        pausedAt={state.paused_at}
+        pausedSecs={state.paused_secs}
+        onTogglePause={togglePause}
       />
       <Group className="room" {...roomLayout}>
         <Panel id="left" defaultSize="40%" minSize={320}>

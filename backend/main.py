@@ -138,6 +138,17 @@ def save_workspace(sid: int, body: Workspace):
     return {"ok": True}
 
 
+class Pause(BaseModel):
+    paused: bool
+
+
+@app.post("/api/sessions/{sid}/pause")
+def pause(sid: int, body: Pause):
+    _session_or_404(sid)
+    interviewer.set_paused(sid, body.paused)
+    return interviewer.session_state(sid)
+
+
 class Run(BaseModel):
     code: str
     mode: str = "run"  # "run" | "test"

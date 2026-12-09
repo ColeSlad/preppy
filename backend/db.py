@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     last_run TEXT,                -- JSON
     feedback TEXT,                -- JSON
     started_at REAL NOT NULL,
-    ended_at REAL
+    ended_at REAL,
+    paused_at REAL,               -- set while the timer is paused
+    paused_secs REAL NOT NULL DEFAULT 0  -- total time spent paused before paused_at
 );
 -- API message history, append-only. `content` is the exact content sent to or
 -- returned by the API; `display` is the text shown in the chat UI (NULL = hidden).
@@ -53,6 +55,10 @@ def connect() -> sqlite3.Connection:
 def init():
     with connect() as conn:
         conn.executescript(SCHEMA)
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
+        if "paused_at" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN paused_at REAL")
+            conn.execute("ALTER TABLE sessions ADD COLUMN paused_secs REAL NOT NULL DEFAULT 0")
 
 
 def _question(row) -> dict:

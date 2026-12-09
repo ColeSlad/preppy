@@ -78,6 +78,8 @@ def session_state(sid: int) -> dict:
         "feedback": s["feedback"],
         "started_at": s["started_at"],
         "ended_at": s["ended_at"],
+        "paused_at": s["paused_at"],
+        "paused_secs": s["paused_secs"],
         "transcript": db.get_transcript(sid),
     }
 
@@ -99,8 +101,22 @@ def _format_run(run: dict | None) -> str:
     return "\n".join(lines)
 
 
+def elapsed_seconds(s: dict) -> float:
+    """Interview time so far, excluding time spent paused."""
+    stop = min(t for t in (s["ended_at"], s["paused_at"], time.time()) if t is not None)
+    return max(0.0, stop - s["started_at"] - s["paused_secs"])
+
+
+def set_paused(sid: int, paused: bool):
+    s = db.get_session(sid)
+    if paused and s["paused_at"] is None and s["ended_at"] is None:
+        db.update_session(sid, paused_at=time.time())
+    elif not paused and s["paused_at"] is not None:
+        db.update_session(sid, paused_at=None, paused_secs=s["paused_secs"] + time.time() - s["paused_at"])
+
+
 def _workspace(s: dict, part_count: int) -> str:
-    elapsed = int((time.time() - s["started_at"]) // 60)
+    elapsed = int(elapsed_seconds(s) // 60)
     return (
         f"<workspace stage=\"{s['stage']}\" part=\"{s['part_index'] + 1}/{part_count}\" "
         f"elapsed_minutes=\"{elapsed}\">\n"
@@ -206,7 +222,7 @@ async def generate_feedback(sid: int) -> dict:
     transcript = "\n\n".join(
         f"{'Candidate' if m['role'] == 'user' else 'Interviewer'}: {m['display']}" for m in db.get_transcript(sid)
     )
-    minutes = int(((s["ended_at"] or time.time()) - s["started_at"]) // 60)
+    minutes = int(elapsed_seconds(s) // 60)
     content = (
         f"Question: {q['title']} ({q['company']}), {len(q['parts'])} parts.\n"
         f"Candidate reached part {s['part_index'] + 1}, stage {s['stage']}, in {minutes} minutes.\n\n"
