@@ -1,0 +1,217 @@
+import Editor, { OnMount } from "@monaco-editor/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { api, ChatMessage, RunResult, sendMessage, SessionState } from "../api";
+import Chat from "../components/Chat";
+import Console from "../components/Console";
+import ProblemPanel from "../components/ProblemPanel";
+import StageBar from "../components/StageBar";
+
+export default function Interview() {
+  const id = Number(useParams().id);
+  const navigate = useNavigate();
+  const [state, setState] = useState<SessionState | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [streamingText, setStreamingText] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [scratchpad, setScratchpad] = useState("");
+  const [tab, setTab] = useState<"code" | "design">("code");
+  const [run, setRun] = useState<RunResult | null>(null);
+  const [running, setRunning] = useState(false);
+
+  // Refs so editor keybindings and the stream handler always see current values.
+  const codeRef = useRef(code);
+  const scratchRef = useRef(scratchpad);
+  codeRef.current = code;
+  scratchRef.current = scratchpad;
+  const started = useRef(false);
+  const stateRef = useRef<SessionState | null>(null);
+
+  const applyState = useCallback((s: SessionState) => {
+    const prev = stateRef.current;
+    stateRef.current = s;
+    setState(s);
+    // A new part was revealed: add its starter code below what's in the editor.
+    if (prev && s.part_index > prev.part_index) {
+      const starter = s.parts[s.part_index]?.starter_code?.trim();
+      if (starter && !codeRef.current.includes(starter)) {
+        setCode((c) => `${c.trimEnd()}\n\n\n# --- Part ${s.part_index + 1} ---\n${starter}\n`);
+      }
+      setTab("code");
+    }
+  }, []);
+
+  const talk = useCallback(
+    async (text: string | null) => {
+      setBusy(true);
+      setError(null);
+      if (text) setMessages((m) => [...m, { role: "user", display: text }]);
+      setStreamingText("");
+      let current = "";
+      try {
+        await sendMessage(id, { text, code: codeRef.current, scratchpad: scratchRef.current }, (e) => {
+          if (e.type === "text") {
+            current += e.text;
+            setStreamingText(current);
+          } else if (e.type === "message_end") {
+            const done = current;
+            if (done) setMessages((m) => [...m, { role: "assistant", display: done }]);
+            current = "";
+            setStreamingText("");
+          } else if (e.type === "state" || e.type === "done") {
+            applyState(e.state);
+          } else if (e.type === "error") {
+            setError(e.message);
+          }
+        });
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setStreamingText(null);
+        setBusy(false);
+      }
+    },
+    [id, applyState],
+  );
+
+  useEffect(() => {
+    api
+      .session(id)
+      .then((s) => {
+        stateRef.current = s;
+        setState(s);
+        setMessages(s.transcript);
+        setCode(s.code);
+        setScratchpad(s.scratchpad);
+        setRun(s.last_run);
+        // Open the call with the interviewer's introduction.
+        if (s.transcript.length === 0 && s.stage !== "done" && !started.current) {
+          started.current = true;
+          talk(null);
+        }
+      })
+      .catch((e) => setError(e.message));
+  }, [id, talk]);
+
+  // Autosave the editor and scratchpad.
+  useEffect(() => {
+    if (!state) return;
+    const t = setTimeout(() => api.saveWorkspace(id, code, scratchpad), 800);
+    return () => clearTimeout(t);
+  }, [id, code, scratchpad, state]);
+
+  const doRun = useCallback(
+    async (mode: "run" | "test") => {
+      setRunning(true);
+      try {
+        setRun(await api.run(id, codeRef.current, mode));
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setRunning(false);
+      }
+    },
+    [id],
+  );
+  const runRef = useRef(doRun);
+  runRef.current = doRun;
+
+  const onMount: OnMount = (editor, monaco) => {
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runRef.current("run"));
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Quote, () => runRef.current("test"));
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      if (e.key === "Enter" && (e.target as HTMLElement).tagName !== "TEXTAREA") {
+        e.preventDefault();
+        runRef.current("run");
+      } else if (e.key === "'") {
+        e.preventDefault();
+        runRef.current("test");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  if (!state) return <main className="loading">{error ?? "Loading…"}</main>;
+  const over = state.stage === "done";
+
+  return (
+    <main className="interview">
+      <StageBar
+        title={state.question.title}
+        company={state.question.company}
+        stage={state.stage}
+        part={state.part_index}
+        partCount={state.question.part_count}
+        startedAt={state.started_at}
+        endedAt={state.ended_at}
+      />
+      <div className="room">
+        <div className="left">
+          <ProblemPanel parts={state.parts} partCount={state.question.part_count} />
+          <Chat messages={messages} streamingText={streamingText} busy={busy} disabled={over} onSend={talk} />
+          {error && <div className="error banner">{error}</div>}
+        </div>
+        <div className="right">
+          <div className="toolbar">
+            <div className="tabs">
+              <button className={tab === "code" ? "tab active" : "tab"} onClick={() => setTab("code")}>
+                solution.py
+              </button>
+              <button className={tab === "design" ? "tab active" : "tab"} onClick={() => setTab("design")}>
+                Design notes
+              </button>
+            </div>
+            <div className="row">
+              <button className="ghost" disabled={running} onClick={() => doRun("run")}>
+                Run ⌘↵
+              </button>
+              <button className="ghost" disabled={running} onClick={() => doRun("test")}>
+                Run tests ⌘'
+              </button>
+              {over ? (
+                <button onClick={() => navigate(`/interview/${id}/feedback`)}>Get feedback</button>
+              ) : (
+                <button
+                  className="ghost danger"
+                  disabled={busy}
+                  onClick={() => talk("I'd like to end the interview here, thanks.")}
+                >
+                  End interview
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="editor">
+            {tab === "code" ? (
+              <Editor
+                language="python"
+                theme="vs-dark"
+                value={code}
+                onChange={(v) => setCode(v ?? "")}
+                onMount={onMount}
+                options={{ fontSize: 14, minimap: { enabled: false }, scrollBeyondLastLine: false, tabSize: 4 }}
+              />
+            ) : (
+              <textarea
+                className="scratchpad"
+                value={scratchpad}
+                onChange={(e) => setScratchpad(e.target.value)}
+                placeholder={
+                  "Sketch your approach: assumptions, data structures, algorithm, complexity.\nYour interviewer can see this."
+                }
+              />
+            )}
+          </div>
+          <Console result={run} running={running} />
+        </div>
+      </div>
+    </main>
+  );
+}
