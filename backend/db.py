@@ -29,13 +29,17 @@ CREATE TABLE IF NOT EXISTS sessions (
     started_at REAL NOT NULL,
     ended_at REAL,
     paused_at REAL,               -- set while the timer is paused
-    paused_secs REAL NOT NULL DEFAULT 0  -- total time spent paused before paused_at
+    paused_secs REAL NOT NULL DEFAULT 0,  -- total time spent paused before paused_at
+    ai_assist INTEGER NOT NULL DEFAULT 0,  -- AI coding assistant enabled
+    assist_seen INTEGER NOT NULL DEFAULT 0,  -- last assistant-channel message id the interviewer was shown
+    assist_part INTEGER NOT NULL DEFAULT -1  -- last part the assistant was shown
 );
 -- API message history, append-only. `content` is the exact content sent to or
 -- returned by the API; `display` is the text shown in the chat UI (NULL = hidden).
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL DEFAULT 'interviewer',  -- 'interviewer' or 'assistant'
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     display TEXT,
@@ -55,10 +59,17 @@ def connect() -> sqlite3.Connection:
 def init():
     with connect() as conn:
         conn.executescript(SCHEMA)
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
-        if "paused_at" not in cols:
-            conn.execute("ALTER TABLE sessions ADD COLUMN paused_at REAL")
-            conn.execute("ALTER TABLE sessions ADD COLUMN paused_secs REAL NOT NULL DEFAULT 0")
+        # Add columns that older databases are missing.
+        for table, col, ddl in [
+            ("sessions", "paused_at", "REAL"),
+            ("sessions", "paused_secs", "REAL NOT NULL DEFAULT 0"),
+            ("sessions", "ai_assist", "INTEGER NOT NULL DEFAULT 0"),
+            ("sessions", "assist_seen", "INTEGER NOT NULL DEFAULT 0"),
+            ("sessions", "assist_part", "INTEGER NOT NULL DEFAULT -1"),
+            ("messages", "channel", "TEXT NOT NULL DEFAULT 'interviewer'"),
+        ]:
+            if col not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
 
 def _question(row) -> dict:
@@ -113,11 +124,11 @@ def delete_question(qid: int):
 
 # --- sessions ---
 
-def create_session(question_id: int, code: str) -> int:
+def create_session(question_id: int, code: str, ai_assist: bool = False) -> int:
     with connect() as conn:
         cur = conn.execute(
-            "INSERT INTO sessions (question_id, code, started_at) VALUES (?, ?, ?)",
-            (question_id, code, time.time()),
+            "INSERT INTO sessions (question_id, code, started_at, ai_assist) VALUES (?, ?, ?, ?)",
+            (question_id, code, time.time(), int(ai_assist)),
         )
         return cur.lastrowid
 
@@ -148,27 +159,28 @@ def update_session(sid: int, **fields):
 
 # --- messages ---
 
-def add_message(sid: int, role: str, content, display: str | None = None):
+def add_message(sid: int, role: str, content, display: str | None = None, channel: str = "interviewer"):
     with connect() as conn:
         conn.execute(
-            "INSERT INTO messages (session_id, role, content, display, created_at) VALUES (?, ?, ?, ?, ?)",
-            (sid, role, json.dumps(content), display, time.time()),
+            "INSERT INTO messages (session_id, channel, role, content, display, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (sid, channel, role, json.dumps(content), display, time.time()),
         )
 
 
-def get_api_messages(sid: int) -> list[dict]:
+def get_api_messages(sid: int, channel: str = "interviewer") -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT role, content FROM messages WHERE session_id = ? ORDER BY id", (sid,)
+            "SELECT role, content FROM messages WHERE session_id = ? AND channel = ? ORDER BY id", (sid, channel)
         ).fetchall()
     return [{"role": r["role"], "content": json.loads(r["content"])} for r in rows]
 
 
-def get_transcript(sid: int) -> list[dict]:
+def get_transcript(sid: int, channel: str = "interviewer", after_id: int = 0) -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT role, display, created_at FROM messages"
-            " WHERE session_id = ? AND display IS NOT NULL ORDER BY id",
-            (sid,),
+            "SELECT id, role, display, created_at FROM messages"
+            " WHERE session_id = ? AND channel = ? AND id > ? AND display IS NOT NULL ORDER BY id",
+            (sid, channel, after_id),
         ).fetchall()
     return [dict(r) for r in rows]

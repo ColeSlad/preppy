@@ -188,3 +188,7 @@ pre.code { background: var(--panel-2); padding: 12px; border-radius: 8px; overfl
 .pause { padding: 2px 8px; font-size: 11px; line-height: 1.4; }
 .timer.paused { color: var(--accent); animation: blink 1.2s steps(2, start) infinite; }
 @keyframes blink { to { visibility: hidden; } }
+
+.chat-title { padding: 6px 14px; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); background: var(--panel); }
+.assist-toggle.on { color: var(--accent); border-color: var(--accent); }
+.library-opts { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }

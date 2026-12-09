@@ -2,7 +2,7 @@ import Editor, { OnMount } from "@monaco-editor/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { useNavigate, useParams } from "react-router-dom";
-import { api, ChatMessage, RunResult, sendMessage, SessionState } from "../api";
+import { api, ChatMessage, RunResult, sendAssist, sendMessage, SessionState } from "../api";
 import Chat from "../components/Chat";
 import Console from "../components/Console";
 import ProblemPanel from "../components/ProblemPanel";
@@ -22,6 +22,10 @@ export default function Interview() {
   const roomLayout = useDefaultLayout({ id: "preppy-room" });
   const leftLayout = useDefaultLayout({ id: "preppy-left" });
   const rightLayout = useDefaultLayout({ id: "preppy-right" });
+  const bottomLayout = useDefaultLayout({ id: "preppy-bottom" });
+  const [assistMessages, setAssistMessages] = useState<ChatMessage[]>([]);
+  const [assistStreaming, setAssistStreaming] = useState<string | null>(null);
+  const [assistBusy, setAssistBusy] = useState(false);
   const [run, setRun] = useState<RunResult | null>(null);
   const [running, setRunning] = useState(false);
 
@@ -67,7 +71,7 @@ export default function Interview() {
           } else if (e.type === "discard") {
             current = "";
             setStreamingText("");
-          } else if (e.type === "state" || e.type === "done") {
+          } else if ((e.type === "state" || e.type === "done") && e.state) {
             applyState(e.state);
           } else if (e.type === "error") {
             setError(e.message);
@@ -83,6 +87,44 @@ export default function Interview() {
     [id, applyState],
   );
 
+  // Ask the AI coding assistant; it edits solution.py, so the editor is read-only until it finishes.
+  const askAssistant = useCallback(
+    async (text: string) => {
+      setAssistBusy(true);
+      setError(null);
+      setAssistMessages((m) => [...m, { role: "user", display: text }]);
+      setAssistStreaming("");
+      setTab("code");
+      let current = "";
+      try {
+        await sendAssist(id, { text, code: codeRef.current }, (e) => {
+          if (e.type === "text") {
+            current += e.text;
+            setAssistStreaming(current);
+          } else if (e.type === "message_end") {
+            const done = e.display ?? current;
+            if (done) setAssistMessages((m) => [...m, { role: "assistant", display: done }]);
+            current = "";
+            setAssistStreaming("");
+          } else if (e.type === "discard") {
+            current = "";
+            setAssistStreaming("");
+          } else if (e.type === "code") {
+            setCode(e.code);
+          } else if (e.type === "error") {
+            setError(e.message);
+          }
+        });
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setAssistStreaming(null);
+        setAssistBusy(false);
+      }
+    },
+    [id],
+  );
+
   useEffect(() => {
     api
       .session(id)
@@ -90,6 +132,7 @@ export default function Interview() {
         stateRef.current = s;
         setState(s);
         setMessages(s.transcript);
+        setAssistMessages(s.assist_transcript);
         setCode(s.code);
         setScratchpad(s.scratchpad);
         setRun(s.last_run);
@@ -145,6 +188,12 @@ export default function Interview() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const toggleAssist = () => {
+    const s = stateRef.current;
+    if (!s) return;
+    api.toggleAssist(id, !s.ai_assist).then(applyState, (e) => setError(String(e)));
+  };
+
   const togglePause = () => {
     const s = stateRef.current;
     if (!s) return;
@@ -195,6 +244,16 @@ export default function Interview() {
               </button>
             </div>
             <div className="row">
+              {!over && (
+                <button
+                  className={state.ai_assist ? "ghost assist-toggle on" : "ghost assist-toggle"}
+                  disabled={assistBusy}
+                  onClick={toggleAssist}
+                  title="A separate AI that can edit your code. Your interviewer sees how you use it."
+                >
+                  AI assist: {state.ai_assist ? "on" : "off"}
+                </button>
+              )}
               <button className="ghost" disabled={running} onClick={() => doRun("run")}>
                 Run ⌘↵
               </button>
@@ -222,7 +281,14 @@ export default function Interview() {
                 value={code}
                 onChange={(v) => setCode(v ?? "")}
                 onMount={onMount}
-                options={{ fontSize: 14, minimap: { enabled: false }, scrollBeyondLastLine: false, tabSize: 4 }}
+                options={{
+                  fontSize: 14,
+                  minimap: { enabled: false },
+                  scrollBeyondLastLine: false,
+                  tabSize: 4,
+                  readOnly: assistBusy,
+                  readOnlyMessage: { value: "The AI assistant is editing…" },
+                }}
               />
             ) : (
               <textarea
@@ -237,8 +303,29 @@ export default function Interview() {
           </div>
             </Panel>
             <Separator className="sep" />
-            <Panel id="console" defaultSize="30%" minSize={40}>
-              <Console result={run} running={running} />
+            <Panel id="bottom" defaultSize="30%" minSize={40}>
+              {state.ai_assist ? (
+                <Group {...bottomLayout}>
+                  <Panel id="console" minSize={160}>
+                    <Console result={run} running={running} />
+                  </Panel>
+                  <Separator className="sep" />
+                  <Panel id="assistant" defaultSize="55%" minSize={220} className="pane">
+                    <Chat
+                      title="AI assistant"
+                      messages={assistMessages}
+                      streamingText={assistStreaming}
+                      busy={assistBusy}
+                      disabled={over}
+                      quick={false}
+                      placeholder="Ask the AI to write or change your code… (Enter to send)"
+                      onSend={askAssistant}
+                    />
+                  </Panel>
+                </Group>
+              ) : (
+                <Console result={run} running={running} />
+              )}
             </Panel>
           </Group>
         </Panel>

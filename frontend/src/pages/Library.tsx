@@ -5,6 +5,7 @@ import { api, QuestionSummary, SessionSummary } from "../api";
 export default function Library() {
   const [questions, setQuestions] = useState<QuestionSummary[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [aiAssist, setAiAssist] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState("");
   const [company, setCompany] = useState("");
@@ -40,7 +41,7 @@ export default function Library() {
   }
 
   async function start(qid: number) {
-    const s = await api.createSession(qid);
+    const s = await api.createSession(qid, aiAssist);
     navigate(`/interview/${s.id}`);
   }
 
@@ -108,6 +109,10 @@ export default function Library() {
 
       <section className="questions">
         <h2>Questions</h2>
+        <label className="library-opts muted">
+          <input type="checkbox" checked={aiAssist} onChange={(e) => setAiAssist(e.target.checked)} />
+          AI-assisted coding (a separate AI that can edit your code; you can also turn it on mid-interview)
+        </label>
         {questions.length === 0 && <p className="muted">No questions yet. Import some to get started.</p>}
         {Object.entries(byCompany).map(([co, qs]) => (
           <div key={co} className="company">

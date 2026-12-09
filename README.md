@@ -30,6 +30,7 @@ Then open http://localhost:5317. The API runs on port 8765.
 |---|---|
 | Question import (PDF/text → parts, tests, notes via structured output) | `backend/ingest.py` |
 | Interviewer loop: streaming chat, tools for `advance_stage` / `reveal_next_part` / `end_interview` | `backend/interviewer.py` |
+| AI coding assistant (optional): a separate Claude that edits `solution.py`; the interviewer sees and grades its use | `backend/assistant.py` |
 | Interviewer persona and feedback rubric | `backend/prompts.py` |
 | Code runner (subprocess, 10s timeout, per-test results) | `backend/runner.py` |
 | Storage (SQLite in `data/preppy.db`) | `backend/db.py` |

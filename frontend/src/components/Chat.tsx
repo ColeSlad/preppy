@@ -14,6 +14,9 @@ export default function Chat(props: {
   busy: boolean;
   disabled: boolean;
   onSend: (text: string) => void;
+  placeholder?: string;
+  quick?: boolean;
+  title?: string;
 }) {
   const [draft, setDraft] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
@@ -30,6 +33,7 @@ export default function Chat(props: {
 
   return (
     <div className="chat">
+      {props.title && <div className="chat-title">{props.title}</div>}
       <div className="messages">
         {props.messages.map((m, i) => (
           <div key={i} className={`msg ${m.role}`}>
@@ -43,7 +47,7 @@ export default function Chat(props: {
         )}
         <div ref={endRef} />
       </div>
-      {!props.disabled && (
+      {!props.disabled && props.quick !== false && (
         <div className="quick">
           {QUICK.map((q) => (
             <button key={q.label} className="ghost small" disabled={props.busy} onClick={() => send(q.text)}>
@@ -55,7 +59,11 @@ export default function Chat(props: {
       <div className="composer">
         <textarea
           value={draft}
-          placeholder={props.disabled ? "Interview over" : "Talk to your interviewer… (Enter to send, Shift+Enter for newline)"}
+          placeholder={
+            props.disabled
+              ? "Interview over"
+              : (props.placeholder ?? "Talk to your interviewer… (Enter to send, Shift+Enter for newline)")
+          }
           disabled={props.disabled}
           rows={2}
           onChange={(e) => setDraft(e.target.value)}

@@ -80,7 +80,9 @@ def session_state(sid: int) -> dict:
         "ended_at": s["ended_at"],
         "paused_at": s["paused_at"],
         "paused_secs": s["paused_secs"],
+        "ai_assist": bool(s["ai_assist"]),
         "transcript": db.get_transcript(sid),
+        "assist_transcript": db.get_transcript(sid, "assistant"),
     }
 
 
@@ -115,11 +117,17 @@ def set_paused(sid: int, paused: bool):
         db.update_session(sid, paused_at=None, paused_secs=s["paused_secs"] + time.time() - s["paused_at"])
 
 
-def _workspace(s: dict, part_count: int) -> str:
+def _assist_log(entries: list[dict]) -> str:
+    return "\n\n".join(f"{'Candidate' if m['role'] == 'user' else 'Assistant'}: {m['display']}" for m in entries)
+
+
+def _workspace(s: dict, part_count: int, assist: list[dict]) -> str:
     elapsed = int(elapsed_seconds(s) // 60)
+    activity = f"<assistant_activity>\n{_assist_log(assist) or '(none)'}\n</assistant_activity>\n" if s["ai_assist"] else ""
     return (
         f"<workspace stage=\"{s['stage']}\" part=\"{s['part_index'] + 1}/{part_count}\" "
-        f"elapsed_minutes=\"{elapsed}\">\n"
+        f"elapsed_minutes=\"{elapsed}\" ai_assist=\"{'on' if s['ai_assist'] else 'off'}\">\n"
+        f"{activity}"
         f"<code>\n{s['code']}\n</code>\n"
         f"<scratchpad>\n{s['scratchpad']}\n</scratchpad>\n"
         f"<last_run>\n{_format_run(s['last_run'])}\n</last_run>\n"
@@ -156,8 +164,9 @@ async def take_turn(sid: int, text: str | None, code: str, scratchpad: str) -> A
     question = db.get_question(s["question_id"])
 
     chat = text if text else START_MESSAGE
+    assist = db.get_transcript(sid, "assistant", after_id=s["assist_seen"])
     content = [
-        {"type": "text", "text": _workspace(s, len(question["parts"]))},
+        {"type": "text", "text": _workspace(s, len(question["parts"]), assist)},
         {"type": "text", "text": chat},
     ]
     # The candidate's message is saved only once the API has answered it, so a
@@ -196,6 +205,8 @@ async def take_turn(sid: int, text: str | None, code: str, scratchpad: str) -> A
 
         if pending:
             db.add_message(sid, "user", pending, display=text or None)
+            if assist:
+                db.update_session(sid, assist_seen=assist[-1]["id"])
             pending = None
         # Store the full content (thinking blocks included) so history stays append-only.
         reply = "".join(b.text for b in msg.content if b.type == "text")
@@ -223,13 +234,15 @@ async def generate_feedback(sid: int) -> dict:
         f"{'Candidate' if m['role'] == 'user' else 'Interviewer'}: {m['display']}" for m in db.get_transcript(sid)
     )
     minutes = int(elapsed_seconds(s) // 60)
+    log = db.get_transcript(sid, "assistant")
     content = (
         f"Question: {q['title']} ({q['company']}), {len(q['parts'])} parts.\n"
         f"Candidate reached part {s['part_index'] + 1}, stage {s['stage']}, in {minutes} minutes.\n\n"
         f"<question_parts>\n{json.dumps(q['parts'], indent=2)}\n</question_parts>\n\n"
         f"<transcript>\n{transcript}\n</transcript>\n\n"
-        f"<final_code>\n{s['code']}\n</final_code>\n\n"
-        f"<last_run>\n{_format_run(s['last_run'])}\n</last_run>"
+        + (f"<ai_assistant_log>\n{_assist_log(log)}\n</ai_assistant_log>\n\n" if log else "")
+        + f"<final_code>\n{s['code']}\n</final_code>\n\n"
+        + f"<last_run>\n{_format_run(s['last_run'])}\n</last_run>"
     )
     fb = await structured_call(FEEDBACK, [{"type": "text", "text": content}], FEEDBACK_SCHEMA)
     db.update_session(sid, feedback=fb, ended_at=s["ended_at"] or time.time())

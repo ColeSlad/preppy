@@ -5,7 +5,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from . import db, interviewer
+from . import assistant, db, interviewer
 from .ingest import import_source
 from .llm import LLMError
 from .runner import run_code
@@ -93,6 +93,7 @@ def list_sessions():
 
 class NewSession(BaseModel):
     question_id: int
+    ai_assist: bool = False
 
 
 @app.post("/api/sessions")
@@ -100,7 +101,7 @@ def create_session(body: NewSession):
     q = db.get_question(body.question_id)
     if not q:
         raise HTTPException(404, "Question not found")
-    sid = db.create_session(q["id"], q["parts"][0]["starter_code"])
+    sid = db.create_session(q["id"], q["parts"][0]["starter_code"], body.ai_assist)
     return interviewer.session_state(sid)
 
 
@@ -136,6 +137,34 @@ def save_workspace(sid: int, body: Workspace):
     _session_or_404(sid)
     db.update_session(sid, code=body.code, scratchpad=body.scratchpad)
     return {"ok": True}
+
+
+class AssistToggle(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/sessions/{sid}/assist/toggle")
+def toggle_assist(sid: int, body: AssistToggle):
+    _session_or_404(sid)
+    db.update_session(sid, ai_assist=int(body.enabled))
+    return interviewer.session_state(sid)
+
+
+class AssistTurn(BaseModel):
+    text: str
+    code: str
+
+
+@app.post("/api/sessions/{sid}/assist")
+async def assist(sid: int, body: AssistTurn):
+    s = _session_or_404(sid)
+    if not s["ai_assist"]:
+        raise HTTPException(400, "AI assist is off for this interview")
+    return StreamingResponse(
+        assistant.take_turn(sid, body.text, body.code),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 class Pause(BaseModel):

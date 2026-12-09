@@ -63,7 +63,9 @@ export interface SessionState {
   ended_at: number | null;
   paused_at: number | null;
   paused_secs: number;
+  ai_assist: boolean;
   transcript: ChatMessage[];
+  assist_transcript: ChatMessage[];
 }
 
 export interface SessionSummary {
@@ -100,7 +102,10 @@ export const api = {
   importQuestions: (form: FormData) =>
     fetch("/api/questions/import", { method: "POST", body: form }).then(json<{ ids: number[] }>),
   sessions: () => fetch("/api/sessions").then(json<SessionSummary[]>),
-  createSession: (question_id: number) => post("/api/sessions", { question_id }).then(json<SessionState>),
+  createSession: (question_id: number, ai_assist: boolean) =>
+    post("/api/sessions", { question_id, ai_assist }).then(json<SessionState>),
+  toggleAssist: (id: number, enabled: boolean) =>
+    post(`/api/sessions/${id}/assist/toggle`, { enabled }).then(json<SessionState>),
   session: (id: number) => fetch(`/api/sessions/${id}`).then(json<SessionState>),
   saveWorkspace: (id: number, code: string, scratchpad: string) =>
     fetch(`/api/sessions/${id}/workspace`, {
@@ -116,19 +121,29 @@ export const api = {
 
 export type StreamEvent =
   | { type: "text"; text: string }
-  | { type: "message_end" }
+  | { type: "message_end"; display?: string }
+  | { type: "code"; code: string }
   | { type: "discard" }
   | { type: "state"; state: SessionState }
-  | { type: "done"; state: SessionState }
+  | { type: "done"; state?: SessionState }
   | { type: "error"; message: string };
 
-/** Send a chat turn and call onEvent for each server-sent event. */
-export async function sendMessage(
+/** Send a chat turn to the interviewer and call onEvent for each server-sent event. */
+export function sendMessage(
   id: number,
   body: { text: string | null; code: string; scratchpad: string },
   onEvent: (e: StreamEvent) => void,
 ) {
-  const res = await post(`/api/sessions/${id}/message`, body);
+  return stream(`/api/sessions/${id}/message`, body, onEvent);
+}
+
+/** Send a request to the AI coding assistant; it streams text and `code` events. */
+export function sendAssist(id: number, body: { text: string; code: string }, onEvent: (e: StreamEvent) => void) {
+  return stream(`/api/sessions/${id}/assist`, body, onEvent);
+}
+
+async function stream(url: string, body: unknown, onEvent: (e: StreamEvent) => void) {
+  const res = await post(url, body);
   if (!res.ok || !res.body) throw new Error(`Request failed: ${res.status}`);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
