@@ -1,5 +1,6 @@
 import Editor, { OnMount } from "@monaco-editor/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, ChatMessage, RunResult, sendMessage, SessionState } from "../api";
 import Chat from "../components/Chat";
@@ -18,6 +19,9 @@ export default function Interview() {
   const [code, setCode] = useState("");
   const [scratchpad, setScratchpad] = useState("");
   const [tab, setTab] = useState<"code" | "design">("code");
+  const roomLayout = useDefaultLayout({ id: "preppy-room" });
+  const leftLayout = useDefaultLayout({ id: "preppy-left" });
+  const rightLayout = useDefaultLayout({ id: "preppy-right" });
   const [run, setRun] = useState<RunResult | null>(null);
   const [running, setRunning] = useState(false);
 
@@ -155,13 +159,23 @@ export default function Interview() {
         startedAt={state.started_at}
         endedAt={state.ended_at}
       />
-      <div className="room">
-        <div className="left">
-          <ProblemPanel parts={state.parts} partCount={state.question.part_count} />
-          <Chat messages={messages} streamingText={streamingText} busy={busy} disabled={over} onSend={talk} />
-          {error && <div className="error banner">{error}</div>}
-        </div>
-        <div className="right">
+      <Group className="room" {...roomLayout}>
+        <Panel id="left" defaultSize="40%" minSize={320}>
+          <Group orientation="vertical" {...leftLayout}>
+            <Panel id="problem" defaultSize="40%" minSize={60}>
+              <ProblemPanel parts={state.parts} partCount={state.question.part_count} />
+            </Panel>
+            <Separator className="sep" />
+            <Panel id="chat" minSize={160} className="pane">
+              <Chat messages={messages} streamingText={streamingText} busy={busy} disabled={over} onSend={talk} />
+              {error && <div className="error banner">{error}</div>}
+            </Panel>
+          </Group>
+        </Panel>
+        <Separator className="sep" />
+        <Panel id="right" minSize={360}>
+          <Group orientation="vertical" {...rightLayout}>
+            <Panel id="editor" minSize={120} className="pane">
           <div className="toolbar">
             <div className="tabs">
               <button className={tab === "code" ? "tab active" : "tab"} onClick={() => setTab("code")}>
@@ -212,9 +226,14 @@ export default function Interview() {
               />
             )}
           </div>
-          <Console result={run} running={running} />
-        </div>
-      </div>
+            </Panel>
+            <Separator className="sep" />
+            <Panel id="console" defaultSize="30%" minSize={40}>
+              <Console result={run} running={running} />
+            </Panel>
+          </Group>
+        </Panel>
+      </Group>
     </main>
   );
 }
